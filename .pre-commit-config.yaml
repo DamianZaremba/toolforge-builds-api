@@ -28,6 +28,6 @@ repos:
       - id: openapi-spec-validator
         exclude: .*_config.yaml
   - repo: https://gitlab.wikimedia.org/repos/cloud/cicd/gitlab-ci
-    rev: c7eb68fc0d7cad91b987c7a66f3e517e8bb2e339
+    rev: 8465885e86bfb069f0025c50a34670653a4cfd8b
     hooks:
       - id: check-openapi-version-bump

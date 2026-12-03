@@ -38,6 +38,7 @@ config:
   harborRepository: https://tools-harbor.wmcloud.org
   harborUsername: "PLACEHOLDER"
   harborPassword: "PLACEHOLDER"
+  reloaderHashSalt: "PLACEHOLDER"
   okBuildsToKeep: 1
   failedBuildsToKeep: 2
   maxParallelBuilds: 4

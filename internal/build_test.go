@@ -1531,6 +1531,176 @@ func TestGitLsRemoteArgsPutsEndOfOptionsBeforeTheValues(t *testing.T) {
 	}
 }
 
+func TestResolveRefCommitHash(t *testing.T) {
+	sha1 := "1234567890abcdef1234567890abcdef12345678"
+	sha1Upper := "1234567890ABCDEF1234567890ABCDEF12345678"
+	sha256 := "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+	headCommit := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	t.Run("accepts 40-char SHA-1 commit hash", func(t *testing.T) {
+		origGitLsRemote := gitLsRemote
+		defer func() { gitLsRemote = origGitLsRemote }()
+		var calledRef string
+		gitLsRemote = func(sourceURL string, ref string) (string, error) {
+			calledRef = ref
+			return fmt.Sprintf("%s\tHEAD", headCommit), nil
+		}
+
+		resolved, err := resolveRef("https://example.org/repo.git", sha1)
+		if err != nil {
+			t.Fatalf("Expected no error, got: %v", err)
+		}
+		if calledRef != "HEAD" {
+			t.Errorf("Expected gitLsRemote to verify repo with HEAD, got %q", calledRef)
+		}
+		if resolved != sha1 {
+			t.Errorf("Expected resolved ref %q, got %q", sha1, resolved)
+		}
+	})
+
+	t.Run("normalizes uppercase commit hash to lowercase", func(t *testing.T) {
+		origGitLsRemote := gitLsRemote
+		defer func() { gitLsRemote = origGitLsRemote }()
+		gitLsRemote = func(sourceURL string, ref string) (string, error) {
+			return fmt.Sprintf("%s\tHEAD", headCommit), nil
+		}
+
+		resolved, err := resolveRef("https://example.org/repo.git", sha1Upper)
+		if err != nil {
+			t.Fatalf("Expected no error, got: %v", err)
+		}
+		if resolved != sha1 {
+			t.Errorf("Expected resolved ref %q, got %q", sha1, resolved)
+		}
+	})
+
+	t.Run("accepts 64-char SHA-256 commit hash", func(t *testing.T) {
+		origGitLsRemote := gitLsRemote
+		defer func() { gitLsRemote = origGitLsRemote }()
+		gitLsRemote = func(sourceURL string, ref string) (string, error) {
+			return fmt.Sprintf("%s\tHEAD", headCommit), nil
+		}
+
+		resolved, err := resolveRef("https://example.org/repo.git", sha256)
+		if err != nil {
+			t.Fatalf("Expected no error, got: %v", err)
+		}
+		if resolved != sha256 {
+			t.Errorf("Expected resolved ref %q, got %q", sha256, resolved)
+		}
+	})
+
+	t.Run("fails if repository is unreachable when commit hash is passed", func(t *testing.T) {
+		origGitLsRemote := gitLsRemote
+		defer func() { gitLsRemote = origGitLsRemote }()
+		gitLsRemote = func(sourceURL string, ref string) (string, error) {
+			return "", fmt.Errorf("repository not found")
+		}
+
+		_, err := resolveRef("https://example.org/private-repo.git", sha1)
+		if err == nil {
+			t.Fatalf("Expected error for unreachable repo, got nil")
+		}
+	})
+
+	t.Run("does not treat short hash as full commit hash", func(t *testing.T) {
+		origGitLsRemote := gitLsRemote
+		defer func() { gitLsRemote = origGitLsRemote }()
+		var calledRef string
+		gitLsRemote = func(sourceURL string, ref string) (string, error) {
+			calledRef = ref
+			return "", fmt.Errorf("unable to resolve ref %s from %s", ref, sourceURL)
+		}
+
+		_, err := resolveRef("https://example.org/repo.git", "1234567")
+		if err == nil {
+			t.Fatalf("Expected error for unresolvable short hash, got nil")
+		}
+		if calledRef != "1234567" {
+			t.Errorf("Expected gitLsRemote to be called with %q, got %q", "1234567", calledRef)
+		}
+	})
+}
+
+func TestStartAcceptsCommitHashRef(t *testing.T) {
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer testServer.Close()
+	testHarborClientSet, _ := harbor.NewClientSet(&harbor.ClientSetConfig{
+		URL: testServer.URL,
+	})
+
+	commitHash := "deadbeef1234567890abcdef1234567890abcdef"
+	mockTekton := tektonFake.Clientset{}
+	fakePipelineRun := tektonPipelineV1.PipelineRun{
+		ObjectMeta: v1.ObjectMeta{Name: "new-pipelinerun"},
+	}
+	mockTekton.PrependReactor(
+		"create",
+		"pipelineruns",
+		func(action k8sTesting.Action) (handled bool, ret k8sRuntime.Object, err error) {
+			createdRun := action.(k8sTesting.CreateAction).GetObject().(*tektonPipelineV1.PipelineRun)
+			if got := getpipelineRunStringParam(*createdRun, "SOURCE_REFERENCE"); got != commitHash {
+				t.Errorf("Expected SOURCE_REFERENCE param to be %q, got %q", commitHash, got)
+			}
+			if got := getpipelineRunStringParam(*createdRun, "UNRESOLVED_SOURCE_REFERENCE"); got != commitHash {
+				t.Errorf("Expected UNRESOLVED_SOURCE_REFERENCE param to be %q, got %q", commitHash, got)
+			}
+			return true, &fakePipelineRun, nil
+		},
+	)
+
+	api := BuildsApi{
+		Clients: Clients{
+			Tekton: &mockTekton,
+			Harbor: testHarborClientSet,
+		},
+		Config: Config{
+			HarborRepository:  testServer.URL,
+			Builder:           "dummy-builder",
+			Runner:            "dummy-runner",
+			OkToKeep:          1,
+			FailedToKeep:      2,
+			BuildIdPrefix:     BuildIdPrefix,
+			BuildNamespace:    BuildNamespace,
+			MaxParallelBuilds: 1,
+		},
+	}
+
+	origGitLsRemote := gitLsRemote
+	defer func() { gitLsRemote = origGitLsRemote }()
+	gitLsRemote = func(sourceURL string, ref string) (string, error) {
+		if ref != "HEAD" {
+			t.Errorf("Expected gitLsRemote to be called with HEAD, got %q", ref)
+		}
+		return "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tHEAD", nil
+	}
+
+	code, response := Start(
+		&api,
+		"https://example.org/dummy-source-url",
+		commitHash,
+		"dummy-image-name",
+		"dummy-tool",
+		nil,
+		false,
+		false,
+	)
+
+	if code != 200 {
+		t.Fatalf("Expected 200 response, got: %d (%v)", code, response)
+	}
+
+	gottenNewBuild := response.(gen.StartResponse).NewBuild
+	if *gottenNewBuild.ResolvedRef != commitHash {
+		t.Fatalf("Expected resolved ref %q, got %q", commitHash, *gottenNewBuild.ResolvedRef)
+	}
+	if *gottenNewBuild.Parameters.Ref != commitHash {
+		t.Fatalf("Expected parameters ref %q, got %q", commitHash, *gottenNewBuild.Parameters.Ref)
+	}
+}
+
 func TestStartReturnsNewBuildName(t *testing.T) {
 	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)

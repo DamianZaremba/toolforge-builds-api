@@ -80,12 +80,18 @@ func getToolFromContext(ctx echo.Context) string {
 	return uCtx.User
 }
 
-func enforceLoggedIn(ctx echo.Context) error {
+func enforceLoggedInForTool(ctx echo.Context, toolnameFromRequest string) (string, error) {
 	toolnameFromContext := getToolFromContext(ctx)
 	if toolnameFromContext == "" {
-		return fmt.Errorf("this endpoint needs authentication")
+		return "", echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
 	}
-	return nil
+	if toolnameFromRequest != toolnameFromContext {
+		return "", echo.NewHTTPError(
+			http.StatusUnauthorized,
+			fmt.Sprintf("Tool '%s' in request path does not match authenticated tool '%s'", toolnameFromRequest, toolnameFromContext),
+		)
+	}
+	return toolnameFromContext, nil
 }
 
 // As we deal with pointers a lot when binding request parameters, this function helps dereferencing without
@@ -99,11 +105,10 @@ func safeDeref[T any](pointer *T) T {
 }
 
 func (api BuildsApi) Logs(ctx echo.Context, toolnameFromRequest string, buildId string, params gen.LogsParams) error {
-	err := enforceLoggedIn(ctx)
+	toolnameFromContext, err := enforceLoggedInForTool(ctx, toolnameFromRequest)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return err
 	}
-	toolnameFromContext := getToolFromContext(ctx)
 	if *params.Follow {
 		// Disable buffering on nginx to be able to stream replies
 		// see https://www.nginx.com/resources/wiki/start/topics/examples/x-accel/#x-accel-buffering
@@ -117,11 +122,10 @@ func (api BuildsApi) Logs(ctx echo.Context, toolnameFromRequest string, buildId 
 }
 
 func (api BuildsApi) Start(ctx echo.Context, toolnameFromRequest string) error {
-	err := enforceLoggedIn(ctx)
+	toolnameFromContext, err := enforceLoggedInForTool(ctx, toolnameFromRequest)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return err
 	}
-	toolnameFromContext := getToolFromContext(ctx)
 	var buildParameters gen.BuildParameters
 	err = (&echo.DefaultBinder{}).BindBody(ctx, &buildParameters)
 	if err != nil {
@@ -142,21 +146,19 @@ func (api BuildsApi) Start(ctx echo.Context, toolnameFromRequest string) error {
 }
 
 func (api BuildsApi) Delete(ctx echo.Context, toolnameFromRequest string, id string) error {
-	err := enforceLoggedIn(ctx)
+	toolnameFromContext, err := enforceLoggedInForTool(ctx, toolnameFromRequest)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return err
 	}
-	toolnameFromContext := getToolFromContext(ctx)
 	code, response := Delete(&api, id, toolnameFromContext)
 	return ctx.JSON(code, response)
 }
 
 func (api BuildsApi) Cancel(ctx echo.Context, toolnameFromRequest string, id string) error {
-	err := enforceLoggedIn(ctx)
+	toolnameFromContext, err := enforceLoggedInForTool(ctx, toolnameFromRequest)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return err
 	}
-	toolnameFromContext := getToolFromContext(ctx)
 	code, response := Cancel(&api, id, toolnameFromContext)
 	return ctx.JSON(code, response)
 }
@@ -167,51 +169,46 @@ func (api BuildsApi) Healthcheck(ctx echo.Context) error {
 }
 
 func (api BuildsApi) List(ctx echo.Context, toolnameFromRequest string) error {
-	err := enforceLoggedIn(ctx)
+	toolnameFromContext, err := enforceLoggedInForTool(ctx, toolnameFromRequest)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return err
 	}
-	toolnameFromContext := getToolFromContext(ctx)
 	code, response := List(ctx, &api, toolnameFromContext)
 	return ctx.JSON(code, response)
 }
 
 func (api BuildsApi) Get(ctx echo.Context, toolnameFromRequest string, id string) error {
-	err := enforceLoggedIn(ctx)
+	toolnameFromContext, err := enforceLoggedInForTool(ctx, toolnameFromRequest)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return err
 	}
-	toolnameFromContext := getToolFromContext(ctx)
 	code, response := Get(ctx, &api, id, toolnameFromContext)
 	return ctx.JSON(code, response)
 }
 
 func (api BuildsApi) Latest(ctx echo.Context, toolnameFromRequest string) error {
-	err := enforceLoggedIn(ctx)
+	toolnameFromContext, err := enforceLoggedInForTool(ctx, toolnameFromRequest)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return err
 	}
-	toolnameFromContext := getToolFromContext(ctx)
 	code, response := Latest(ctx, &api, toolnameFromContext)
 	return ctx.JSON(code, response)
 }
 
 func (api BuildsApi) Quota(ctx echo.Context, toolnameFromRequest string) error {
-	err := enforceLoggedIn(ctx)
+	toolnameFromContext, err := enforceLoggedInForTool(ctx, toolnameFromRequest)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return err
 	}
-	toolnameFromContext := getToolFromContext(ctx)
 	code, response := Quota(&api, toolnameFromContext)
 	return ctx.JSON(code, response)
 }
 
 func (api BuildsApi) Clean(ctx echo.Context, toolnameFromRequest string) error {
-	err := enforceLoggedIn(ctx)
+	toolnameFromContext, err := enforceLoggedInForTool(ctx, toolnameFromRequest)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Unauthorized")
+		return err
 	}
-	toolnameFromContext := getToolFromContext(ctx)
 	code, response := Clean(&api, toolnameFromContext)
 	return ctx.JSON(code, response)
 }

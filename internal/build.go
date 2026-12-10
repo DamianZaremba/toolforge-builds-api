@@ -942,9 +942,24 @@ func checkParallelBuilds(api *BuildsApi, toolName string) error {
 	return nil
 }
 
+var commitHashRegex = regexp.MustCompile(`^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$`)
+
+func isCommitHash(ref string) bool {
+	return commitHashRegex.MatchString(ref)
+}
+
 func resolveRef(sourceURL, ref string) (string, error) {
 	if ref == "" {
 		ref = "HEAD"
+	}
+
+	if isCommitHash(ref) {
+		// git ls-remote only resolves named refs (branches, tags, etc.), not arbitrary commit hashes.
+		// Verify the repository is reachable/public before accepting the commit hash.
+		if _, err := gitLsRemote(sourceURL, "HEAD"); err != nil {
+			return "", fmt.Errorf("failed to resolve ref: %s", err)
+		}
+		return strings.ToLower(ref), nil
 	}
 
 	output, err := gitLsRemote(sourceURL, ref)
